@@ -426,9 +426,9 @@ async def _search_all_trackers(tmdb_service, config, stream_type, imdb_id, seaso
         c411_service = C411Service(config.get('c411_apikey'))
 
         if stream_type == 'movie':
-            tasks.append(c411_service.search_movie(target_title, year, imdb_id=imdb_id, tmdb_id=tmdb_id))
+            tasks.append(c411_service.search_movie(target_title, year, imdb_id=imdb_id, tmdb_id=tmdb_id, original_title=original_title))
         elif stream_type == 'series':
-            tasks.append(c411_service.search_series(target_title, season, episode, imdb_id=imdb_id, tmdb_id=tmdb_id))
+            tasks.append(c411_service.search_series(target_title, season, episode, imdb_id=imdb_id, tmdb_id=tmdb_id, original_title=original_title))
     else:
         async def empty(): return []
         tasks.append(empty())
