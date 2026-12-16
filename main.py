@@ -84,6 +84,20 @@ MANIFEST_BLURB = os.getenv('MANIFEST_BLURB', '')
 # Quand défini, Frenchio sert les fichiers directement en attendant les pièces (évite les zéros).
 QBIT_PROXY_DIR = os.getenv('QBIT_PROXY_DIR', '')
 
+# URL publique de l'addon (ex: https://frenchio.example.com), utilisée pour les liens
+# renvoyés à Stremio. Sinon, on se fie aux en-têtes du proxy inversé (X-Forwarded-*).
+PUBLIC_URL = os.getenv('PUBLIC_URL', '').strip().rstrip('/')
+
+
+def public_base_url(request):
+    """Base des liens renvoyés à Stremio : PUBLIC_URL, sinon en-têtes du proxy, sinon la requête."""
+    if PUBLIC_URL:
+        return PUBLIC_URL
+    proto = request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip().lower()
+    scheme = proto if proto in ('http', 'https') else request.scheme
+    host = request.headers.get('X-Forwarded-Host', '').split(',')[0].strip() or request.host
+    return f"{scheme}://{host}"
+
 logging.info(f"qBittorrent enabled: {QBITTORRENT_ENABLE}")
 if MANIFEST_TITLE_SUFFIX:
     logging.info(f"Manifest title suffix: {MANIFEST_TITLE_SUFFIX}")
@@ -326,7 +340,7 @@ async def handle_stream_no_config(request):
     Stream endpoint sans configuration (route /stream/...).
     On renvoie un stream "informatif" qui pointe vers la page /configure.
     """
-    host_url = f"{request.scheme}://{request.host}"
+    host_url = public_base_url(request)
     config_url = f"{host_url}/configure"
 
     return web.json_response({
@@ -670,7 +684,7 @@ async def handle_stream(request):
             return web.json_response({"streams": []})
 
     streams = []
-    host_url = f"{request.scheme}://{request.host}"
+    host_url = public_base_url(request)
     
     # 3. Check disponibilité sur TOUS les services de débridage configurés (en parallèle).
     # On ne se limite plus au premier service trouvé : si un utilisateur a plusieurs
@@ -1233,7 +1247,7 @@ def _qbit_proxy_url(request, config_str, info_hash, stream_url):
         return stream_url
     parsed = urlparse(stream_url)
     file_path = parsed.path.lstrip('/')
-    host_url = f"{request.scheme}://{request.host}"
+    host_url = public_base_url(request)
     return f"{host_url}/{config_str}/qfile/{info_hash}/{file_path}"
 
 

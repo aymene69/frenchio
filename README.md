@@ -337,6 +337,16 @@ MANIFEST_BLURB=Version communautaire - Merci de votre soutien!
 
 **Utilité** : Permet d'afficher des informations supplémentaires, liens de support, etc.
 
+### PUBLIC_URL
+
+URL publique de l'addon, utilisée pour construire les liens de lecture renvoyés à Stremio.
+
+```bash
+PUBLIC_URL=https://frenchio.example.com
+```
+
+**Utilité** : derrière un proxy inversé qui termine le HTTPS (Nginx, Synology DSM, Caddy, Traefik…), Frenchio reçoit les requêtes en HTTP et générerait des liens `http://`. Sans `PUBLIC_URL`, Frenchio utilise les en-têtes `X-Forwarded-Proto` / `X-Forwarded-Host` envoyés par le proxy, puis à défaut l'adresse de la requête (comportement historique).
+
 ### Exemple complet avec Docker Compose
 
 ```yaml
