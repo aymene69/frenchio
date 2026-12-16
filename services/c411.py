@@ -85,34 +85,75 @@ class C411Service:
                 logging.error(f"C411 Exception: {e}")
         return []
 
-    async def search_movie(self, title, year, imdb_id=None, tmdb_id=None):
-        params = {"t": "movie"}
-        if imdb_id:
-            if not str(imdb_id).startswith('tt'):
-                imdb_id = f"tt{imdb_id}"
-            params["imdbid"] = imdb_id
-        elif tmdb_id:
-            params["tmdbid"] = tmdb_id
-        else:
-            params["q"] = f"{title} {year}"
-            
-        return await self.search(params)
+    @staticmethod
+    def _norm_imdb(imdb_id):
+        imdb_id = str(imdb_id)
+        return imdb_id if imdb_id.startswith('tt') else f"tt{imdb_id}"
 
-    async def search_series(self, title, season, episode, imdb_id=None, tmdb_id=None):
-        params = {"t": "tvsearch"}
+    @staticmethod
+    def _titles(title, original_title):
+        titles = []
+        for t in (title, original_title):
+            t = (t or "").strip()
+            if t and t.lower() not in [x.lower() for x in titles]:
+                titles.append(t)
+        return titles
+
+    async def search_movie(self, title, year, imdb_id=None, tmdb_id=None, original_title=None):
+        # 1. Recherche par identifiant (la plus précise)
         if imdb_id:
-            if not str(imdb_id).startswith('tt'):
-                imdb_id = f"tt{imdb_id}"
-            params["imdbid"] = imdb_id
-        elif tmdb_id:
-            params["tmdbid"] = tmdb_id
-        else:
-            params["q"] = title
-            
-        # Torznab filters for season/episode if supported by tracker
-        if season is not None:
-            params["season"] = season
-        if episode is not None:
-            params["episode"] = episode
-            
-        return await self.search(params)
+            results = await self.search({"t": "movie", "imdbid": self._norm_imdb(imdb_id)})
+            if results:
+                return results
+        if tmdb_id:
+            results = await self.search({"t": "movie", "tmdbid": tmdb_id})
+            if results:
+                return results
+
+        # 2. Repli par titre : les torrents C411 sans ID (ou avec un ID différent)
+        #    ne remontent pas par imdbid. Le filtrage titre/année de main.py
+        #    écarte ensuite les faux positifs.
+        for t in self._titles(title, original_title):
+            logging.info(f"C411: aucun résultat par ID, repli sur le titre '{t}'")
+            results = await self.search({"t": "search", "q": f"{t} {year}".strip()})
+            if not results and year:
+                results = await self.search({"t": "search", "q": t})
+            if results:
+                return results
+        return []
+
+    async def search_series(self, title, season, episode, imdb_id=None, tmdb_id=None, original_title=None):
+        def with_se(params):
+            if season is not None:
+                params["season"] = season
+            if episode is not None:
+                params["episode"] = episode
+            return params
+
+        # 1. Recherche par identifiant
+        if imdb_id:
+            results = await self.search(with_se({"t": "tvsearch", "imdbid": self._norm_imdb(imdb_id)}))
+            if results:
+                return results
+        if tmdb_id:
+            results = await self.search(with_se({"t": "tvsearch", "tmdbid": tmdb_id}))
+            if results:
+                return results
+
+        # 2. Repli par titre (épisode, puis pack saison)
+        queries = []
+        for t in self._titles(title, original_title):
+            if season is not None and episode is not None:
+                queries.append(f"{t} S{int(season):02d}E{int(episode):02d}")
+            if season is not None:
+                queries.append(f"{t} S{int(season):02d}")
+            else:
+                queries.append(t)
+        for q in queries:
+            logging.info(f"C411: aucun résultat par ID, repli sur '{q}'")
+            results = await self.search({"t": "search", "q": q})
+            if season is not None:
+                results = [r for r in results if check_season_episode(r.get('name', ''), season, episode)]
+            if results:
+                return results
+        return []
