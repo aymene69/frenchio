@@ -7,7 +7,7 @@ French private/semi-private trackers with AllDebrid integration and qBittorrent
 fallback for non-cached torrents.
 
 Features:
-    - Multi-tracker search (UNIT3D, YGGTorrent, ABNormal, C411, Torr9, Tr4ker)
+    - Multi-tracker search (UNIT3D, YGGTorrent, ABNormal, C411, Torr9, Tr4ker, V3X, Pepetorrent)
     - Multi-debrid support (AllDebrid, TorBox, Debrid-Link, Real-Debrid) checked in
       parallel with automatic fallback, instead of a single active provider
     - qBittorrent sequential streaming for non-cached torrents
@@ -44,6 +44,8 @@ from services.c411 import C411Service
 from services.torr9 import Torr9Service
 from services.qbittorrent import QBittorrentService
 from services.tr4ker import Tr4kerService
+from services.v3x import V3XService
+from services.pepetorrent import PepetorrentService
 from utils import (
     format_size, parse_torrent_name, check_season_episode, check_title_match, is_video_file,
     matches_quality_filter, matches_language_filter, matches_exclude_keywords, QUALITY_RANK
@@ -67,7 +69,7 @@ if HTTP_PROXY or HTTPS_PROXY:
         logging.info(f"  HTTPS_PROXY: {HTTPS_PROXY}")
 
 # Version de l'application
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 
 # Stremio Addons Config (signature)
 STREMIO_ADDONS_CONFIG = {
@@ -285,7 +287,7 @@ async def handle_manifest(request):
         addon_name += f" {MANIFEST_TITLE_SUFFIX}"
     
     # Description de base (le blurb s'affiche dans la page de config)
-    description = "Stream from French Trackers (UNIT3D, YGG, ABN, C411, Torr9) via AllDebrid, TorBox, DebridLink ou qBittorrent"
+    description = "Stream from French Trackers (UNIT3D, YGG, ABN, C411, Torr9, Tr4ker, V3X, Pepetorrent) via AllDebrid, TorBox, DebridLink ou qBittorrent"
 
     manifest = {
         "id": "community.aymene69.frenchio",
@@ -473,6 +475,32 @@ async def _search_all_trackers(tmdb_service, config, stream_type, imdb_id, seaso
         async def empty(): return []
         tasks.append(empty())
 
+    # Tâche V3X
+    if config.get('v3x_apikey'):
+        logging.info("Starting V3X search")
+        v3x_service = V3XService(config.get('v3x_apikey'))
+
+        if stream_type == 'movie':
+            tasks.append(v3x_service.search_movie(target_title, year, imdb_id=imdb_id, tmdb_id=tmdb_id, original_title=original_title))
+        elif stream_type == 'series':
+            tasks.append(v3x_service.search_series(target_title, season, episode, imdb_id=imdb_id, tmdb_id=tmdb_id, original_title=original_title))
+    else:
+        async def empty(): return []
+        tasks.append(empty())
+
+    # Tâche Pepetorrent
+    if config.get('pepetorrent_apikey'):
+        logging.info("Starting Pepetorrent search")
+        pepetorrent_service = PepetorrentService(config.get('pepetorrent_apikey'))
+
+        if stream_type == 'movie':
+            tasks.append(pepetorrent_service.search_movie(target_title, year, imdb_id=imdb_id, tmdb_id=tmdb_id, original_title=original_title))
+        elif stream_type == 'series':
+            tasks.append(pepetorrent_service.search_series(target_title, season, episode, imdb_id=imdb_id, tmdb_id=tmdb_id, original_title=original_title))
+    else:
+        async def empty(): return []
+        tasks.append(empty())
+
     # Exécution
     try:
         results_list = await asyncio.gather(*tasks, return_exceptions=True)
@@ -492,15 +520,17 @@ async def _search_all_trackers(tmdb_service, config, stream_type, imdb_id, seaso
         c411_results = safe(3)
         torr9_results = safe(4)
         tr4ker_results = safe(5)
+        v3x_results = safe(6)
+        pepetorrent_results = safe(7)
     finally:
         # Fermer la session ABN proprement
         if abn_service:
             await abn_service.close()
 
-    logging.info(f"Results breakdown: UNIT3D={len(unit3d_results)}, YGG={len(ygg_results)}, ABN={len(abn_results)}, C411={len(c411_results)}, Torr9={len(torr9_results)}, Tr4ker={len(tr4ker_results)}")
+    logging.info(f"Results breakdown: UNIT3D={len(unit3d_results)}, YGG={len(ygg_results)}, ABN={len(abn_results)}, C411={len(c411_results)}, Torr9={len(torr9_results)}, Tr4ker={len(tr4ker_results)}, V3X={len(v3x_results)}, Pepetorrent={len(pepetorrent_results)}")
 
     # Fusion et Déduplication
-    all_torrents = unit3d_results + ygg_results + abn_results + c411_results + torr9_results + tr4ker_results
+    all_torrents = unit3d_results + ygg_results + abn_results + c411_results + torr9_results + tr4ker_results + v3x_results + pepetorrent_results
 
     # Filtrage par taille si configuré
     max_size_gb = config.get('max_size', 0)
@@ -655,7 +685,7 @@ async def handle_stream(request):
     if not torrents:
         return web.json_response({"streams": []})
 
-    logging.info(f"Total unique torrents (UNIT3D + YGG + ABN + C411 + Torr9 + Tr4ker): {len(torrents)}")
+    logging.info(f"Total unique torrents (UNIT3D + YGG + ABN + C411 + Torr9 + Tr4ker + V3X + Pepetorrent): {len(torrents)}")
 
     # Filtres utilisateur : qualité minimale, langues autorisées, mots-clés exclus
     min_quality = config.get('min_quality', '')
@@ -804,6 +834,8 @@ async def handle_stream(request):
                        "\n📡 C411" if torrent.get('source') == 'c411' else \
                        "\n🔥 Torr9" if torrent.get('source') == 'torr9' else \
                        "\n🎯 Tr4ker" if torrent.get('source') == 'tr4ker' else \
+                       "\n⚡ V3X" if torrent.get('source') == 'v3x' else \
+                       "\n🐸 Pepetorrent" if torrent.get('source') == 'pepetorrent' else \
                        f"\n🌐 {clean_name}"
         
         size_str = format_size(torrent.get('size', 0))
@@ -870,6 +902,8 @@ async def handle_stream(request):
                                "📡 C411" if torrent.get('source') == 'c411' else \
                                "🔥 Torr9" if torrent.get('source') == 'torr9' else \
                                "🎯 Tr4ker" if torrent.get('source') == 'tr4ker' else \
+                               "⚡ V3X" if torrent.get('source') == 'v3x' else \
+                               "🐸 Pepetorrent" if torrent.get('source') == 'pepetorrent' else \
                                f"🌐 {clean_name}"
 
                 size_str = format_size(torrent.get('size', 0))

@@ -12,7 +12,7 @@ Suite à la fermeture de YGG aux services de debrid, cet addon permet de continu
 
 ## ✨ Fonctionnalités
 
-- 🔍 **Recherche multi-trackers** : UNIT3D, YGGTorrent, ABNormal, C411, Torr9, Tr4ker
+- 🔍 **Recherche multi-trackers** : UNIT3D, YGGTorrent, ABNormal, C411, Torr9, Tr4ker, V3X, Pepetorrent
 - ⚡ **Débridage multi-services simultané** : AllDebrid, TorBox, Debrid-Link, Real-Debrid - tous interrogés en parallèle avec fallback automatique si l'un est indisponible
 - 🧪 **Filtres avancés** : qualité minimale (exclusion CAM/TS, 720p/1080p/4K), langues (VF/VFF/VOSTFR/Multi...), mots-clés exclus, tri par qualité
 - ⚙️ **Cache de recherche** : les résultats d'un épisode déjà cherché sont réutilisés quelques minutes pour accélérer les reprises/seeks
@@ -36,6 +36,8 @@ Suite à la fermeture de YGG aux services de debrid, cet addon permet de continu
   - [C411](https://c411.org/) (Clé API)
   - [Torr9](https://torr9.net/) (Passkey)
   - [Tr4ker](https://tr4ker.net/) (Clé API)
+  - [V3X](https://v3x.club/) (Clé API)
+  - [Pepetorrent](https://portail.pepetorrent.org/) (Clé API)
 
 ### Options de streaming
 
@@ -153,7 +155,7 @@ Frenchio (recherche parallèle)
    ├─→ Trackers UNIT3D
    ├─→ YGGTorrent (toujours actif)
    ├─→ ABNormal
-   ├─→ C411 / Torr9 / Tr4ker
+   ├─→ C411 / Torr9 / Tr4ker / V3X / Pepetorrent
    └─→ (et autres trackers configurés)
    ↓
 Résultats filtrés
@@ -407,6 +409,8 @@ frenchio/
 │   ├── c411.py            # Client C411
 │   ├── torr9.py           # Client Torr9
 │   ├── tr4ker.py          # Client Tr4ker (Torznab)
+│   ├── v3x.py             # Client V3X (API JSON)
+│   ├── pepetorrent.py     # Client Pepetorrent (Torznab)
 │   ├── alldebrid.py       # Service AllDebrid (debrid)
 │   ├── torbox.py          # Service TorBox (debrid)
 │   ├── debridlink.py      # Service Debrid-Link (debrid)
