@@ -409,7 +409,7 @@ frenchio/
 │   ├── c411.py            # Client C411
 │   ├── torr9.py           # Client Torr9
 │   ├── tr4ker.py          # Client Tr4ker (Torznab)
-│   ├── v3x.py             # Client V3X (API JSON)
+│   ├── v3x.py             # Client V3X (Torznab /torznab)
 │   ├── pepetorrent.py     # Client Pepetorrent (Torznab)
 │   ├── alldebrid.py       # Service AllDebrid (debrid)
 │   ├── torbox.py          # Service TorBox (debrid)

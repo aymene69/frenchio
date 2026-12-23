@@ -1,5 +1,6 @@
 import aiohttp
 import logging
+import xml.etree.ElementTree as ET
 from utils import check_season_episode
 
 
@@ -10,10 +11,14 @@ def _to_int(value, default=0):
         return default
 
 
-class V3XService:
-    """Client for the V3X indexer API (JSON)."""
+def _local_name(tag):
+    return tag.rsplit("}", 1)[-1]
 
-    BASE_URL = "https://api.v3x.club/indexer/search"
+
+class V3XService:
+    """Client for the V3X Torznab API."""
+
+    BASE_URL = "https://api.v3x.club/torznab"
 
     def __init__(self, apikey):
         self.apikey = (apikey or "").strip()
@@ -28,7 +33,10 @@ class V3XService:
         query.setdefault("limit", 100)
 
         log_q = query.get("tmdbid") or query.get("q", "")
-        logging.info(f"V3X Search: t={query.get('q', '')} id={log_q} season={query.get('season')} ep={query.get('ep')}")
+        logging.info(
+            f"V3X Search: t={query.get('t')} q={log_q} "
+            f"season={query.get('season')} ep={query.get('ep')}"
+        )
 
         async with aiohttp.ClientSession(trust_env=True) as session:
             try:
@@ -38,8 +46,8 @@ class V3XService:
                     timeout=aiohttp.ClientTimeout(total=20),
                 ) as response:
                     if response.status == 200:
-                        data = await response.json(content_type=None)
-                        results = self._parse_results(data)
+                        text = await response.text()
+                        results = self._parse_xml(text)
                         logging.info(f"V3X found {len(results)} results")
                         return results
 
@@ -49,44 +57,75 @@ class V3XService:
                 logging.error(f"V3X Exception: {e}")
         return []
 
-    def _parse_results(self, data):
-        items = []
-        if isinstance(data, list):
-            items = data
-        elif isinstance(data, dict):
-            items = data.get("results")
-            if items is None:
-                for key in ("torrents", "items", "data"):
-                    candidate = data.get(key)
-                    if isinstance(candidate, (list, dict)):
-                        items = candidate.get("results") if isinstance(candidate, dict) else candidate
-                        break
-            if isinstance(items, dict):
-                items = [items]
-        if not isinstance(items, list):
+    def _parse_xml(self, xml_text):
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError as e:
+            logging.error(f"V3X XML Parse Error: {e}")
             return []
 
         results = []
-        for item in items:
-            if not isinstance(item, dict):
+        for item in root.iter():
+            if _local_name(item.tag) != "item":
                 continue
-            title = item.get("title") or item.get("name") or ""
-            info_hash = item.get("infohash") or item.get("info_hash")
+
+            title = ""
+            guid = ""
+            link = ""
+            enclosure_url = ""
+            size = 0
+            info_hash = None
+            seeders = 0
+            leechers = 0
+            magnet = None
+
+            for child in item:
+                name = _local_name(child.tag)
+                if name == "title":
+                    title = (child.text or "").strip()
+                elif name == "guid":
+                    guid = (child.text or "").strip()
+                elif name == "link":
+                    link = (child.text or "").strip()
+                elif name == "enclosure":
+                    enclosure_url = child.get("url", "")
+                elif name == "attr":
+                    attr_name = child.get("name")
+                    value = child.get("value")
+                    if attr_name == "infohash":
+                        info_hash = (value or "").strip().lower() or None
+                    elif attr_name == "seeders":
+                        seeders = _to_int(value)
+                    elif attr_name in ("peers", "leechers"):
+                        leechers = _to_int(value)
+                    elif attr_name == "size":
+                        size = _to_int(value, size)
+                    elif attr_name == "magneturl":
+                        magnet = value
+
+            if not info_hash and len(guid) == 40:
+                try:
+                    int(guid, 16)
+                    info_hash = guid.lower()
+                except ValueError:
+                    pass
+
             if not title or not info_hash:
                 continue
 
-            download_link = item.get("download") or item.get("link") or item.get("download_link")
+            download_link = enclosure_url or link or magnet
             results.append({
                 "name": title,
-                "size": _to_int(item.get("size")),
+                "size": size,
                 "tracker_name": "V3X",
-                "info_hash": str(info_hash).strip().lower(),
-                "magnet": None,
+                "info_hash": info_hash,
+                "magnet": magnet,
                 "link": download_link,
                 "source": "v3x",
-                "seeders": _to_int(item.get("seeders")),
-                "leechers": _to_int(item.get("leechers")),
+                "seeders": seeders,
+                "leechers": leechers,
             })
+
         return results
 
     @staticmethod
@@ -99,17 +138,17 @@ class V3XService:
         return titles
 
     async def search_movie(self, title, year, imdb_id=None, tmdb_id=None, original_title=None):
-        # Recherche par TMDB ID (supportée par l'API V3X)
+        # Recherche par TMDB ID via Torznab
         if tmdb_id:
-            results = await self.search({"tmdbid": tmdb_id})
+            results = await self.search({"t": "movie", "tmdbid": tmdb_id})
             if results:
                 return results
 
         # Repli par titre (français puis titre original)
         for t in self._titles(title, original_title):
-            results = await self.search({"q": f"{t} {year}".strip()})
+            results = await self.search({"t": "search", "q": f"{t} {year}".strip()})
             if not results and year:
-                results = await self.search({"q": t})
+                results = await self.search({"t": "search", "q": t})
             if results:
                 return results
         return []
@@ -122,21 +161,20 @@ class V3XService:
                 params["ep"] = episode
             return params
 
-        # Recherche par TMDB ID
+        def filtered(items):
+            if season is not None:
+                return [r for r in items if check_season_episode(r.get("name", ""), season, episode)]
+            return items
+
+        # Recherche par TMDB ID via Torznab
         if tmdb_id:
-            results = await self.search(with_se({"tmdbid": tmdb_id}))
+            results = filtered(await self.search(with_se({"t": "tvsearch", "tmdbid": tmdb_id})))
             if results:
-                if season is not None:
-                    results = [r for r in results if check_season_episode(r.get("name", ""), season, episode)]
-                if results:
-                    return results
+                return results
 
         # Repli par titre
         for t in self._titles(title, original_title):
-            results = await self.search(with_se({"q": t}))
+            results = filtered(await self.search(with_se({"t": "tvsearch", "q": t})))
             if results:
-                if season is not None:
-                    results = [r for r in results if check_season_episode(r.get("name", ""), season, episode)]
-                if results:
-                    return results
+                return results
         return []
